@@ -1,0 +1,581 @@
+!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Valorant Style Prototype - Jump & Cooldown</title>
+    <style>
+        body { margin: 0; overflow: hidden; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #ffffff; }
+        canvas { display: block; }
+        
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+
+        #crosshair {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 12px;
+            height: 12px;
+            transform: translate(-50%, -50%);
+        }
+        #crosshair::before, #crosshair::after {
+            content: '';
+            position: absolute;
+            background: #ff4655;
+        }
+        #crosshair::before { top: 50%; left: 0; width: 100%; height: 2px; transform: translateY(-50%); }
+        #crosshair::after { left: 50%; top: 0; height: 100%; width: 2px; transform: translateX(-50%); }
+
+        #stats-container {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            gap: 20px;
+            pointer-events: none;
+        }
+
+        .stat-box {
+            background: rgba(17, 17, 17, 0.9);
+            color: white;
+            padding: 10px 25px;
+            font-size: 24px;
+            font-weight: bold;
+            border-bottom: 4px solid #ff4655;
+            min-width: 120px;
+            text-align: center;
+        }
+
+        #hp-box { border-bottom-color: #00ffcc; }
+        #jump-box { border-bottom-color: #ffcc00; }
+
+        #weapon-info {
+            position: absolute;
+            bottom: 20px;
+            right: 20px;
+            color: white;
+            background: #111;
+            padding: 10px 20px;
+            font-size: 18px;
+            font-weight: bold;
+            border-bottom: 4px solid #ff4655;
+        }
+
+        #instructions {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: #333;
+            background: rgba(255, 255, 255, 0.9);
+            padding: 15px;
+            border-left: 4px solid #ff4655;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            font-size: 14px;
+        }
+
+        #score-board {
+            position: absolute;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: white;
+            background: #111;
+            padding: 10px 30px;
+            font-size: 20px;
+            font-weight: bold;
+            clip-path: polygon(10% 0%, 90% 0%, 100% 100%, 0% 100%);
+        }
+
+        #hit-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(255, 70, 85, 0.4);
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.1s;
+            z-index: 5;
+        }
+
+        #game-over {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.8);
+            display: none;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: #ff4655;
+            z-index: 20;
+        }
+
+        .click-to-start {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: #ffffff;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: #111;
+            cursor: pointer;
+            pointer-events: auto;
+            z-index: 10;
+        }
+        .click-to-start h1 { color: #ff4655; font-size: 48px; margin-bottom: 10px; }
+    </style>
+</head>
+<body>
+
+    <div id="hit-overlay"></div>
+    <div id="game-over">
+        <h1>GAME OVER</h1>
+        <p style="color: white;">잠시 후 다시 시작됩니다...</p>
+    </div>
+
+    <div id="ui-layer">
+        <div id="score-board">봇 처치 횟수: <span id="kill-count">0</span></div>
+        <div id="crosshair"></div>
+        
+        <div id="stats-container">
+            <div class="stat-box" id="hp-box">HP: <span id="player-hp">100</span></div>
+            <div class="stat-box" id="jump-box">점프: <span id="jump-status">가능</span></div>
+        </div>
+
+        <div id="weapon-info">무기: <span id="current-weapon">총</span></div>
+        <div id="instructions">
+            <b>WASD</b> 이동 | <b>SPACE</b> 점프 (5초 쿨타임)<br>
+            <b>1</b> 총 | <b>2</b> 칼 | <b>클릭</b> 공격<br>
+            장애물 위로 올라가 적을 기습하세요!
+        </div>
+    </div>
+
+    <div class="click-to-start" id="blocker">
+        <h1>VALORANT TRAINING</h1>
+        <p>화면을 클릭하여 시작하세요</p>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        let camera, scene, renderer;
+        let keys = { w: false, a: false, s: false, d: false, ' ': false };
+        let walls = [];
+        let bots = [];
+        let kills = 0;
+        let playerHP = 100;
+        const BOT_DAMAGE = 10;
+        let currentWeapon = 'gun';
+        let prevTime = performance.now();
+        let isGameOver = false;
+        let isMovingAllowed = false;
+
+        // 점프 관련 변수
+        let velocityY = 0;
+        const GRAVITY = 20.0;
+        const JUMP_FORCE = 8.0;
+        let canJump = true;
+        let lastJumpTime = 0;
+        const JUMP_COOLDOWN = 5000; // 5초
+
+        const blocker = document.getElementById('blocker');
+        const killDisplay = document.getElementById('kill-count');
+        const hpDisplay = document.getElementById('player-hp');
+        const jumpDisplay = document.getElementById('jump-status');
+        const weaponDisplay = document.getElementById('current-weapon');
+        const hitOverlay = document.getElementById('hit-overlay');
+        const gameOverScreen = document.getElementById('game-over');
+
+        init();
+        animate();
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0xf5f5f5);
+            scene.fog = new THREE.Fog(0xf5f5f5, 10, 100);
+
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.rotation.order = 'YXZ';
+            resetPlayerPosition();
+
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.8);
+            scene.add(ambientLight);
+            
+            const dirLight = new THREE.DirectionalLight(0xffffff, 0.4);
+            dirLight.position.set(5, 10, 5);
+            scene.add(dirLight);
+
+            blocker.addEventListener('click', () => {
+                if (!isGameOver) {
+                    document.body.requestPointerLock();
+                }
+            });
+
+            document.addEventListener('pointerlockchange', () => {
+                const isLocked = document.pointerLockElement === document.body;
+                if (isGameOver) return;
+                blocker.style.display = isLocked ? 'none' : 'flex';
+                isMovingAllowed = isLocked;
+            });
+
+            document.addEventListener('mousemove', (e) => {
+                if (document.pointerLockElement === document.body && !isGameOver) {
+                    camera.rotation.y -= e.movementX * 0.002;
+                    camera.rotation.x -= e.movementY * 0.002;
+                    camera.rotation.x = Math.max(-Math.PI / 2.2, Math.min(Math.PI / 2.2, camera.rotation.x));
+                }
+            });
+
+            window.addEventListener('keydown', (e) => { 
+                const key = e.key.toLowerCase();
+                if (keys.hasOwnProperty(key)) keys[key] = true;
+                if (e.key === '1') { currentWeapon = 'gun'; weaponDisplay.innerText = '총'; }
+                if (e.key === '2') { currentWeapon = 'knife'; weaponDisplay.innerText = '칼'; }
+            });
+            window.addEventListener('keyup', (e) => { 
+                const key = e.key.toLowerCase();
+                if (keys.hasOwnProperty(key)) keys[key] = false;
+            });
+
+            document.addEventListener('mousedown', () => {
+                if (document.pointerLockElement === document.body && !isGameOver) attack();
+            });
+
+            createMap();
+            spawnBots();
+
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+            window.addEventListener('resize', onWindowResize);
+        }
+
+        function resetPlayerPosition() {
+            camera.position.set(0, 1.7, 20);
+            camera.rotation.set(0, 0, 0);
+            velocityY = 0;
+        }
+
+        function createMap() {
+            const floor = new THREE.Mesh(
+                new THREE.PlaneGeometry(100, 100),
+                new THREE.MeshPhongMaterial({ color: 0xffffff })
+            );
+            floor.rotation.x = -Math.PI / 2;
+            scene.add(floor);
+            scene.add(new THREE.GridHelper(100, 40, 0xdddddd, 0xeeeeee));
+
+            const addWall = (x, z, w, h, d, color = 0x111111) => {
+                const wall = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshPhongMaterial({ color }));
+                wall.position.set(x, h/2, z);
+                scene.add(wall);
+                walls.push(wall);
+                const edges = new THREE.LineSegments(new THREE.EdgesGeometry(wall.geometry), new THREE.LineBasicMaterial({ color: 0x00ffcc }));
+                wall.add(edges);
+            };
+
+            // 외벽
+            addWall(0, -25, 50, 6, 1);
+            addWall(-25, 0, 1, 6, 50);
+            addWall(25, 0, 1, 6, 50);
+            addWall(0, 25, 50, 6, 1);
+
+            // 장애물들 (계단식으로 점프 가능하게 배치)
+            addWall(0, 0, 8, 2, 8, 0x222222); 
+            addWall(-10, -10, 3, 3, 3); // 낮은 박스
+            addWall(10, -10, 3, 3, 3);
+            addWall(-15, 5, 4, 1.5, 4, 0x444444); // 더 낮은 박스
+            addWall(15, 5, 4, 1.5, 4, 0x444444);
+            addWall(0, 12, 6, 2.5, 2);
+            addWall(-18, -18, 2, 5, 2);
+            addWall(18, -18, 2, 5, 2);
+            addWall(0, -18, 12, 1.0, 2);
+            addWall(-5, 5, 1.5, 1.2, 1.5, 0x666666);
+            addWall(5, 5, 1.5, 1.2, 1.5, 0x666666);
+            addWall(-10, 15, 2, 1.8, 2, 0x666666);
+            addWall(10, 15, 2, 1.8, 2, 0x666666);
+        }
+
+        function spawnBots() {
+            const positions = [
+                {x: -12, z: -15}, {x: 12, z: -15}, 
+                {x: 0, z: -10}, {x: -8, z: -5}, 
+                {x: 8, z: -5}, {x: -20, z: -5}, 
+                {x: 20, z: -5}, {x: 0, z: 5}
+            ];
+            positions.forEach(pos => createBot(pos.x, pos.z));
+        }
+
+        function createBot(x, z) {
+            const group = new THREE.Group();
+            const body = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 1.8), new THREE.MeshPhongMaterial({ color: 0x333333 }));
+            body.position.y = 0.9;
+            group.add(body);
+
+            const head = new THREE.Mesh(new THREE.SphereGeometry(0.3), new THREE.MeshPhongMaterial({ color: 0xff4655 }));
+            head.position.y = 2.0;
+            group.add(head);
+
+            const botGun = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.15, 0.7), new THREE.MeshPhongMaterial({ color: 0x000000 }));
+            botGun.position.set(0.5, 1.2, -0.4);
+            group.add(botGun);
+
+            group.position.set(x, 0, z);
+            group.userData = {
+                startX: x,
+                direction: Math.random() < 0.5 ? 1 : -1,
+                speed: 1.0 + Math.random() * 2,
+                range: 3 + Math.random() * 4,
+                lastShoot: performance.now() + Math.random() * 2000
+            };
+
+            scene.add(group);
+            bots.push(group);
+        }
+
+        function attack() {
+            const raycaster = new THREE.Raycaster();
+            raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+
+            if (currentWeapon === 'gun') {
+                const botIntersects = raycaster.intersectObjects(bots, true);
+                if (botIntersects.length > 0) {
+                    processBotHit(botIntersects[0].object);
+                    return;
+                }
+                const wallIntersects = raycaster.intersectObjects(walls);
+                if (wallIntersects.length > 0) createHitMarker(wallIntersects[0].point, 0x00ffcc);
+            } else {
+                const knifeRange = 3.5;
+                const botIntersects = raycaster.intersectObjects(bots, true);
+                if (botIntersects.length > 0 && botIntersects[0].distance < knifeRange) {
+                    processBotHit(botIntersects[0].object);
+                }
+            }
+        }
+
+        function processBotHit(hitObj) {
+            let bot = hitObj;
+            while(bot.parent !== scene && bot.parent !== null) bot = bot.parent;
+            if (!bot) return;
+
+            kills++;
+            killDisplay.innerText = kills;
+            scene.remove(bot);
+            bots = bots.filter(b => b !== bot);
+
+            setTimeout(() => {
+                if (!isGameOver) createBot((Math.random() - 0.5) * 40, (Math.random() - 0.5) * 20 - 5);
+            }, 2500);
+        }
+
+        function createHitMarker(point, color) {
+            const dot = new THREE.Mesh(new THREE.SphereGeometry(0.05), new THREE.MeshBasicMaterial({ color }));
+            dot.position.copy(point);
+            scene.add(dot);
+            setTimeout(() => scene.remove(dot), 800);
+        }
+
+        function triggerDamage(damage) {
+            if (isGameOver) return;
+            playerHP -= damage;
+            hpDisplay.innerText = Math.max(0, playerHP);
+            
+            hitOverlay.style.opacity = '1';
+            setTimeout(() => { hitOverlay.style.opacity = '0'; }, 100);
+
+            if (playerHP <= 0) {
+                endGame();
+            }
+        }
+
+        function endGame() {
+            isGameOver = true;
+            isMovingAllowed = false;
+            document.exitPointerLock();
+            gameOverScreen.style.display = 'flex';
+            
+            for (let k in keys) keys[k] = false;
+
+            setTimeout(() => {
+                playerHP = 100;
+                hpDisplay.innerText = playerHP;
+                isGameOver = false;
+                gameOverScreen.style.display = 'none';
+                blocker.style.display = 'flex';
+                resetPlayerPosition();
+                canJump = true;
+                jumpDisplay.innerText = "가능";
+            }, 3000);
+        }
+
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const time = performance.now();
+            const delta = Math.min((time - prevTime) / 1000, 0.1);
+
+            // 쿨타임 업데이트
+            if (!canJump && time - lastJumpTime > JUMP_COOLDOWN) {
+                canJump = true;
+                jumpDisplay.innerText = "가능";
+                jumpDisplay.parentElement.style.opacity = "1";
+            } else if (!canJump) {
+                const remaining = Math.ceil((JUMP_COOLDOWN - (time - lastJumpTime)) / 1000);
+                jumpDisplay.innerText = remaining + "s";
+                jumpDisplay.parentElement.style.opacity = "0.5";
+            }
+
+            if (isMovingAllowed && !isGameOver) {
+                updatePhysics(delta, time);
+                updateMovement(delta);
+            }
+
+            if (!isGameOver) updateBots(delta, time);
+
+            prevTime = time;
+            renderer.render(scene, camera);
+        }
+
+        function updatePhysics(delta, time) {
+            // 중력 적용
+            velocityY -= GRAVITY * delta;
+            camera.position.y += velocityY * delta;
+
+            // 바닥 및 장애물 충돌 감지 (Y축)
+            const playerRadius = 0.5;
+            const playerHeight = 1.7;
+            let onGround = false;
+
+            // 바닥 평면
+            if (camera.position.y <= playerHeight) {
+                camera.position.y = playerHeight;
+                velocityY = 0;
+                onGround = true;
+            }
+
+            // 장애물 위 충돌 감지
+            const playerBox = new THREE.Box3().setFromCenterAndSize(
+                camera.position.clone().sub(new THREE.Vector3(0, playerHeight / 2, 0)),
+                new THREE.Vector3(playerRadius * 2, playerHeight, playerRadius * 2)
+            );
+
+            for (let wall of walls) {
+                const wallBox = new THREE.Box3().setFromObject(wall);
+                if (wallBox.intersectsBox(playerBox)) {
+                    // 벽 위에 있는 경우 (내려오는 중일 때만 착지)
+                    if (velocityY < 0 && camera.position.y > wallBox.max.y) {
+                        camera.position.y = wallBox.max.y + playerHeight;
+                        velocityY = 0;
+                        onGround = true;
+                        break;
+                    }
+                }
+            }
+
+            // 점프 입력 처리
+            if (keys[' '] && canJump && onGround) {
+                velocityY = JUMP_FORCE;
+                canJump = false;
+                lastJumpTime = time;
+            }
+        }
+
+        function updateMovement(delta) {
+            const moveSpeed = 8.0 * delta;
+            
+            const forward = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+            forward.y = 0; forward.normalize();
+            const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.quaternion);
+            right.y = 0; right.normalize();
+
+            const moveVector = new THREE.Vector3(0, 0, 0);
+            if (keys.w) moveVector.add(forward);
+            if (keys.s) moveVector.sub(forward);
+            if (keys.a) moveVector.sub(right);
+            if (keys.d) moveVector.add(right);
+            
+            if (moveVector.lengthSq() > 0) {
+                moveVector.normalize().multiplyScalar(moveSpeed);
+                
+                const checkPos = (currentPos, axis, value) => {
+                    const testPos = currentPos.clone();
+                    testPos[axis] += value;
+                    
+                    const playerRadius = 0.4;
+                    const playerBox = new THREE.Box3().setFromCenterAndSize(
+                        testPos.clone().sub(new THREE.Vector3(0, 0.85, 0)), 
+                        new THREE.Vector3(playerRadius * 2, 1.6, playerRadius * 2)
+                    );
+
+                    for (let wall of walls) {
+                        const wallBox = new THREE.Box3().setFromObject(wall);
+                        // 발 아래보다 높은 장애물만 충돌 체크 (낮은 턱은 올라갈 수 있게)
+                        if (wallBox.intersectsBox(playerBox)) {
+                            // 발끝보다 높은지 체크 (간단한 계단 로직)
+                            const footLevel = testPos.y - 1.7 + 0.3;
+                            if (wallBox.max.y > footLevel) return false;
+                        }
+                    }
+                    return true;
+                };
+
+                if (checkPos(camera.position, 'x', moveVector.x)) camera.position.x += moveVector.x;
+                if (checkPos(camera.position, 'z', moveVector.z)) camera.position.z += moveVector.z;
+            }
+        }
+
+        function updateBots(delta, time) {
+            bots.forEach(bot => {
+                const data = bot.userData;
+                bot.position.x += data.direction * data.speed * delta;
+                if (Math.abs(bot.position.x - data.startX) > data.range) data.direction *= -1;
+
+                if (time - data.lastShoot > 2500) {
+                    data.lastShoot = time;
+                    botShoot(bot);
+                }
+                bot.lookAt(camera.position.x, bot.position.y, camera.position.z);
+            });
+        }
+
+        function botShoot(bot) {
+            const botPos = bot.position.clone().add(new THREE.Vector3(0, 1.2, 0));
+            const playerPos = camera.position.clone();
+            const direction = new THREE.Vector3().subVectors(playerPos, botPos).normalize();
+            const ray = new THREE.Raycaster(botPos, direction);
+            
+            const wallIntersects = ray.intersectObjects(walls);
+            const distToPlayer = botPos.distanceTo(playerPos);
+            const wallDist = wallIntersects.length > 0 ? wallIntersects[0].distance : Infinity;
+            
+            if (wallDist > distToPlayer) {
+                triggerDamage(BOT_DAMAGE);
+            }
+        }
+    </script>
+</body>
+</html>
